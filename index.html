@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>아두이노 R4 WiFi AI 가위바위보 (주먹/가위/보)</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, system-ui, Roboto, sans-serif;
+      background-color: #f4f6f9;
+      color: #1e293b;
+      padding: 24px;
+      line-height: 1.6;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+    }
+    header {
+      text-align: center;
+      margin-bottom: 24px;
+    }
+    header h1 {
+      font-size: 26px;
+      color: #0f172a;
+      margin-bottom: 6px;
+    }
+    header p {
+      font-size: 14px;
+      color: #64748b;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 24px;
+      margin-bottom: 20px;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    }
+    .card-title {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 10px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+      margin-bottom: 20px;
+    }
+    button {
+      padding: 12px 18px;
+      font-size: 15px;
+      font-weight: 600;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    .btn-primary { background-color: #2563eb; color: white; }
+    .btn-primary:hover { background-color: #1d4ed8; }
+    .btn-success { background-color: #10b981; color: white; }
+    .btn-success:hover { background-color: #059669; }
+    .btn-action { background-color: #f59e0b; color: white; }
+    .btn-action:hover { background-color: #d97706; }
+    .btn-copy { background-color: #334155; color: white; font-size: 13px; padding: 8px 14px; }
+    .btn-copy:hover { background-color: #1e293b; }
+    .btn-status {
+      display: inline-block;
+      font-size: 13px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: #e2e8f0;
+      color: #475569;
+    }
+    .btn-status.connected {
+      background: #dcfce7;
+      color: #166534;
+    }
+    .game-area {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+    #webcam-container {
+      width: 300px;
+      height: 300px;
+      background: #0f172a;
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #94a3b8;
+      font-size: 14px;
+    }
+    #label-container {
+      font-size: 17px;
+      background: #f8fafc;
+      padding: 10px 20px;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+    }
+    #result-box {
+      width: 100%;
+      text-align: center;
+      font-size: 20px;
+      font-weight: 700;
+      padding: 16px;
+      border-radius: 10px;
+      background: #f1f5f9;
+      color: #334155;
+    }
+    .result-win { background: #dcfce7 !important; color: #166534 !important; }
+    .result-lose { background: #fee2e2 !important; color: #991b1b !important; }
+    .result-draw { background: #dbeafe !important; color: #1e40af !important; }
+
+    .pin-info {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+      font-size: 14px;
+    }
+    .pin-badge {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 10px;
+      border-radius: 8px;
+    }
+    pre {
+      background: #1e293b;
+      color: #f8fafc;
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 13px;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>✊✌️✋ 아두이노 R4 WiFi AI 가위바위보</h1>
+      <p>티처블 머신 (주먹 · 가위 · 보 · 없음) + 아두이노 실시간 하드웨어 제어</p>
+    </header>
+
+    <!-- 1. AI 가위바위보 실행 패널 -->
+    <div class="card">
+      <div class="card-title">
+        <span>🎮 실시간 AI 대결 패널</span>
+        <span id="serial-status" class="btn-status">아두이노 미연결</span>
+      </div>
+
+      <div class="controls">
+        <button class="btn-primary" onclick="connectSerial()">1. 아두이노 연결하기</button>
+        <button class="btn-success" onclick="init()">2. 카메라 & AI 시작</button>
+        <button class="btn-action" onclick="playGame()">3. 가위바위보 승부!</button>
+      </div>
+
+      <div class="game-area">
+        <div id="webcam-container">카메라 대기 중</div>
+        <div id="label-container">인식 상태: 대기 중</div>
+        <div id="result-box">버튼을 순서대로 눌러 게임을 시작하세요.</div>
+      </div>
+    </div>
+
+    <!-- 2. 아두이노 업로드용 소스코드 통합 안내 -->
+    <div class="card">
+      <div class="card-title">
+        <span>💻 아두이노 R4 WiFi 업로드용 소스코드 (.ino)</span>
+        <button class="btn-copy" onclick="copyArduinoCode()">코드 복사하기</button>
+      </div>
+
+      <div class="pin-info">
+        <div class="pin-badge"><b>네오픽셀 (8개):</b> DIN → D12<br><small>※ Adafruit NeoPixel 라이브러리 필수</small></div>
+        <div class="pin-badge"><b>서보모터:</b> 신호선 → D6<br><small>승리(O): 90도 / 패배(X): 0도</small></div>
+        <div class="pin-badge"><b>3색 RGB LED:</b> R:9, G:10, B:11<br><small>승리: 초록 / 패배: 빨강 / 무승부: 파랑</small></div>
+      </div>
+
+      <pre id="arduino-code">#include &lt;Servo.h&gt;
+#include &lt;Adafruit_NeoPixel.h&gt;
+
+// 핀 번호 설정
+#define NEOPIXEL_PIN 12
+#define NEOPIXEL_COUNT 8
+#define SERVO_PIN 6
+
+#define LED_R 9
+#define LED_G 10
+#define LED_B 11
+
+Adafruit_NeoPixel strip(NEOPIXEL_COUNT, NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
+Servo myServo;
+
+void setup() {
+  Serial.begin(9600);
+
+  pinMode(LED_R, OUTPUT);
+  pinMode(LED_G, OUTPUT);
+  pinMode(LED_B, OUTPUT);
+
+  strip.begin();
+  strip.setBrightness(50);
+  strip.show();
+
+  myServo.attach(SERVO_PIN);
+  myServo.write(45); // 초기 대기 각도
+  
+  setAllLEDs(0, 0, 0);
+}
+
+void loop() {
+  if (Serial.available() &gt; 0) {
+    char result = Serial.read();
+
+    if (result == 'O' || result == 'o') {
+      // [승리] 서보 90도, 초록색 LED
+      myServo.write(90);
+      setAllLEDs(0, 255, 0); 
+    } else if (result == 'X' || result == 'x') {
+      // [패배] 서보 0도, 빨간색 LED
+      myServo.write(0);
+      setAllLEDs(255, 0, 0); 
+    } else if (result == 'D' || result == 'd') {
+      // [무승부] 서보 45도, 파란색 LED
+      myServo.write(45);
+      setAllLEDs(0, 0, 255); 
+    } else if (result == 'N' || result == 'n') {
+      // [없음/대기] 서보 45도, LED 끄기
+      myServo.write(45);
+      setAllLEDs(0, 0, 0); 
+    }
+  }
+}
+
+void setAllLEDs(int r, int g, int b) {
+  analogWrite(LED_R, r);
+  analogWrite(LED_G, g);
+  analogWrite(LED_B, b);
+
+  for (int i = 0; i &lt; NEOPIXEL_COUNT; i++) {
+    strip.setPixelColor(i, strip.Color(r, g, b));
+  }
+  strip.show();
+}</pre>
+    </div>
+  </div>
+
+  <script>
+    // 새로 학습시킨 티처블 머신 모델 URL (주먹, 가위, 보, 없음)
+    const URL = "https://teachablemachine.withgoogle.com/models/rW82VdPt7/";
+    let model, webcam, labelContainer, maxPredictions;
+    let port, writer;
+    let currentClass = "없음";
+
+    // 1. 아두이노 시리얼 연결
+    async function connectSerial() {
+      if (!("serial" in navigator)) {
+        alert("이 브라우저는 Web Serial API를 지원하지 않습니다. Chrome 또는 Edge를 사용해주세요.");
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+        const textEncoder = new TextEncoderStream();
+        textEncoder.readable.pipeTo(port.writable);
+        writer = textEncoder.writable.getWriter();
+
+        const statusEl = document.getElementById("serial-status");
+        statusEl.innerText = "아두이노 연결됨 (9600bps)";
+        statusEl.classList.add("connected");
+      } catch (err) {
+        alert("아두이노 연결 실패: " + err.message);
+      }
+    }
+
+    async function sendToArduino(char) {
+      if (writer) {
+        await writer.write(char);
+      }
+    }
+
+    // 2. 티처블 머신 모델 로드 및 웹캠 실행
+    async function init() {
+      const webcamContainer = document.getElementById("webcam-container");
+      webcamContainer.innerText = "모델 로딩 중...";
+
+      const modelURL = URL + "model.json";
+      const metadataURL = URL + "metadata.json";
+      model = await tmImage.load(modelURL, metadataURL);
+      maxPredictions = model.getTotalClasses();
+
+      webcam = new tmImage.Webcam(300, 300, true);
+      await webcam.setup();
+      await webcam.play();
+      window.requestAnimationFrame(loop);
+
+      webcamContainer.innerHTML = "";
+      webcamContainer.appendChild(webcam.canvas);
+      labelContainer = document.getElementById("label-container");
+    }
+
+    async function loop() {
+      webcam.update();
+      await predict();
+      window.requestAnimationFrame(loop);
+    }
+
+    async function predict() {
+      const prediction = await model.predict(webcam.canvas);
+      let highestProb = 0;
+      let bestClass = "";
+
+      for (let i = 0; i < maxPredictions; i++) {
+        if (prediction[i].probability > highestProb) {
+          highestProb = prediction[i].probability;
+          bestClass = prediction[i].className;
+        }
+      }
+      currentClass = bestClass;
+      labelContainer.innerHTML = `현재 인식된 동작: <b>${currentClass}</b> (${(highestProb * 100).toFixed(0)}%)`;
+    }
+
+    // 3. 가위바위보 판정 로직 (주먹, 가위, 보, 없음)
+    function playGame() {
+      const resultBox = document.getElementById("result-box");
+      resultBox.className = "";
+
+      const normalized = currentClass.trim().toLowerCase();
+      let userChoice = "";
+
+      if (normalized.includes("주먹") || normalized.includes("바위") || normalized.includes("rock")) {
+        userChoice = "주먹";
+      } else if (normalized.includes("가위") || normalized.includes("scissors")) {
+        userChoice = "가위";
+      } else if (normalized.includes("보") || normalized.includes("손바닥") || normalized.includes("paper")) {
+        userChoice = "보";
+      } else {
+        resultBox.innerText = `손동작을 명확히 보여주세요! (현재 인식: ${currentClass})`;
+        sendToArduino('N');
+        return;
+      }
+
+      const choices = ["주먹", "가위", "보"];
+      const aiChoice = choices[Math.floor(Math.random() * choices.length)];
+
+      const emoji = { "주먹": "✊", "가위": "✌️", "보": "✋" };
+
+      if (userChoice === aiChoice) {
+        resultBox.innerText = `나(${emoji[userChoice]} ${userChoice}) vs AI(${emoji[aiChoice]} ${aiChoice}) 👉 무승부! (파란불 / 서보 45도)`;
+        resultBox.classList.add("result-draw");
+        sendToArduino('D');
+      } else if (
+        (userChoice === "주먹" && aiChoice === "가위") ||
+        (userChoice === "가위" && aiChoice === "보") ||
+        (userChoice === "보" && aiChoice === "주먹")
+      ) {
+        resultBox.innerText = `나(${emoji[userChoice]} ${userChoice}) vs AI(${emoji[aiChoice]} ${aiChoice}) 👉 승리! 'O' (초록불 / 서보 90도)`;
+        resultBox.classList.add("result-win");
+        sendToArduino('O');
+      } else {
+        resultBox.innerText = `나(${emoji[userChoice]} ${userChoice}) vs AI(${emoji[aiChoice]} ${aiChoice}) 👉 패배! 'X' (빨간불 / 서보 0도)`;
+        resultBox.classList.add("result-lose");
+        sendToArduino('X');
+      }
+    }
+
+    // 아두이노 코드 클립보드 복사
+    function copyArduinoCode() {
+      const codeText = document.getElementById("arduino-code").innerText;
+      navigator.clipboard.writeText(codeText).then(() => {
+        alert("아두이노 소스코드가 클립보드에 복사되었습니다!");
+      });
+    }
+  </script>
+</body>
+</html>
